@@ -342,15 +342,14 @@ Router.register('profile', async () => {
     try {
       document.getElementById('pwd-save-btn').disabled = true;
       await Api.changePassword(oldPwd, newPwd);
-      Utils.showToast('密码修改成功');
-      document.getElementById('pwd-old').value = '';
-      document.getElementById('pwd-new').value = '';
-      document.getElementById('pwd-confirm').value = '';
+      Utils.showToast('密码修改成功，请使用新密码重新登录');
+      handleLogout();
     } catch (e) {
       errEl.textContent = e.message;
       errEl.classList.remove('hidden');
     } finally {
-      document.getElementById('pwd-save-btn').disabled = false;
+      const saveBtn = document.getElementById('pwd-save-btn');
+      if (saveBtn) saveBtn.disabled = false;
     }
   });
 });

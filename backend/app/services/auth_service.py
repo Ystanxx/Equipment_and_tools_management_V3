@@ -64,6 +64,7 @@ def change_password(db: Session, user: "User", old_password: str, new_password: 
     if len(new_password) < 6:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="新密码长度不能少于6位")
     user.hashed_password = hash_password(new_password)
+    user.token_version = User.token_version + 1
     audit_service.log(db, user.id, "CHANGE_PASSWORD", "User", user.id, description=f"用户 {user.username} 修改密码")
     db.commit()
 
@@ -78,7 +79,7 @@ def login_user(db: Session, req: LoginRequest) -> TokenResponse:
 
     expires_delta = timedelta(days=30) if req.remember_me else None
     expire_at = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
-    access_token = create_access_token(data={"sub": str(user.id)}, expires_delta=expires_delta)
+    access_token = create_access_token(data={"sub": str(user.id), "tv": user.token_version}, expires_delta=expires_delta)
     audit_service.log(db, user.id, "LOGIN_SUCCESS", "User", user.id, description=f"用户 {user.username} 登录成功")
     db.commit()
     return TokenResponse(access_token=access_token, expires_at=expire_at)

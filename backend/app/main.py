@@ -160,7 +160,12 @@ async def request_diagnostics(request: Request, call_next):
     request_id = uuid.uuid4().hex
     started = time.perf_counter()
     try:
-        response = await call_next(request)
+        # Reject unsafe filesystem components before static/upload handlers.
+        if any(part in ('.', '..') or '\x00' in part or len(part.encode('utf-8')) > 255
+               for part in request.url.path.split('/')):
+            response = JSONResponse({'detail': 'Not Found'}, status_code=404)
+        else:
+            response = await call_next(request)
     except Exception:
         logging.getLogger(__name__).exception('Request failed: %s', request_id)
         response = JSONResponse({'detail': '服务暂时不可用，请稍后重试', 'request_id': request_id}, status_code=500)
@@ -209,17 +214,8 @@ if FRONTEND_DIR.exists():
             response.headers["Cache-Control"] = "no-cache"
         return response
 
-    @app.middleware("http")
-    async def spa_middleware(request: Request, call_next):
-        response = await call_next(request)
-        path = request.url.path
-        if (
-            response.status_code == 404
-            and request.method == "GET"
-            and not path.startswith(("/api/", "/uploads/", "/css/", "/js/", "/static/", "/health/"))
-        ):
-            file_path = FRONTEND_DIR / path.lstrip("/")
-            if path != '/index.html' and file_path.exists() and file_path.is_file():
-                return FileResponse(file_path)
-            return frontend_bundle.index(request)
-        return response
+    # Navigation uses URL fragments, so only these paths serve the app shell.
+    @app.api_route('/', methods=['GET', 'HEAD'], include_in_schema=False)
+    @app.api_route('/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
+    def frontend_index(request: Request):
+        return frontend_bundle.index(request)

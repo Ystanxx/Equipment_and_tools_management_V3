@@ -22,3 +22,4 @@ def assert_schema_current(connection):
     connection.execute(text('SELECT stocked_in_at FROM return_order_items LIMIT 0'))
     connection.execute(text('SELECT pinyin_full, pinyin_initials FROM assets LIMIT 0'))
     connection.execute(text('SELECT lease_token FROM email_outbox LIMIT 0'))
+    connection.execute(text('SELECT token_version FROM users LIMIT 0'))

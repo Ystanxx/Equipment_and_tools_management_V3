@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, get_active_user, require_role
@@ -14,7 +14,7 @@ from app.schemas.borrow_order import (
 )
 from app.schemas.common import ResponseSchema, PaginatedData
 from app.services import borrow_service
-from app.utils.enums import UserRole
+from app.utils.enums import UserRole, BorrowOrderStatus
 
 router = APIRouter(prefix="/borrow-orders", tags=["借用单"])
 
@@ -87,9 +87,9 @@ def create_order(
 
 @router.get("", summary="借用单列表")
 def list_orders(
-    page: int = 1,
-    page_size: int = 20,
-    status: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    status: BorrowOrderStatus | None = None,
     mine: bool = False,
     managed: bool = False,
     db: Session = Depends(get_db),

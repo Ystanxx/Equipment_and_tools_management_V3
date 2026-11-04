@@ -34,14 +34,22 @@ def get_current_user(
     if payload is None:
         raise credentials_exception
     user_id_str: str | None = payload.get("sub")
-    if user_id_str is None:
+    if not isinstance(user_id_str, str):
         raise credentials_exception
     try:
         user_id = uuid.UUID(user_id_str)
     except ValueError:
         raise credentials_exception
     user = db.query(User).filter(User.id == user_id).first()
-    if user is None:
+    # Existing tokens without this claim remain usable only until the first
+    # credential/status change. Never resurrect them after an account is enabled.
+    token_version = payload.get("tv", 0)
+    if (
+        user is None
+        or user.status == UserStatus.DISABLED
+        or type(token_version) is not int
+        or token_version != user.token_version
+    ):
         raise credentials_exception
     return user
 

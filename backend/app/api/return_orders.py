@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, get_active_user, require_role
@@ -14,7 +14,7 @@ from app.schemas.return_order import (
 )
 from app.schemas.common import ResponseSchema, PaginatedData
 from app.services import return_service
-from app.utils.enums import UserRole
+from app.utils.enums import UserRole, ReturnOrderStatus
 
 router = APIRouter(prefix="/return-orders", tags=["归还单"])
 
@@ -89,9 +89,9 @@ def create_order(
 
 @router.get("", summary="归还单列表")
 def list_orders(
-    page: int = 1,
-    page_size: int = 20,
-    status: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    status: ReturnOrderStatus | None = None,
     borrow_order_id: UUID | None = None,
     mine: bool = False,
     managed: bool = False,

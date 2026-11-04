@@ -101,6 +101,8 @@ def update_user_status(db: Session, user_id: uuid.UUID, new_status: UserStatus, 
         and _count_active_super_admins(db) <= 1
     ):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不能停用最后一个超级管理员")
+    if user.status != new_status:
+        user.token_version = User.token_version + 1
     user.status = new_status
     audit_service.log(
         db,
@@ -185,6 +187,7 @@ def reset_user_password(db: Session, user_id: uuid.UUID, new_password: str, oper
     if len(new_password) < 6:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="新密码长度不能少于6位")
     user.hashed_password = hash_password(new_password)
+    user.token_version = User.token_version + 1
     audit_service.log(
         db,
         operator.id,
