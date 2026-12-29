@@ -125,7 +125,7 @@
   flex-direction: column;
   gap: 14px;
   padding: 18px;
-  background: linear-gradient(180deg, rgba(250, 245, 238, 0.9) 0%, rgba(255, 253, 250, 0.96) 100%);
+  background: var(--panel);
 }
 .borrow-browser__toolbar {
   display: flex;
@@ -219,7 +219,7 @@
 .asset-card--borrow .asset-card__media {
   height: 100%;
   aspect-ratio: auto;
-  background: linear-gradient(145deg, #f6e6dc 0%, #efe3d4 50%, #f7efe7 100%);
+  background: var(--panel);
   border-right: 1px solid var(--line);
   overflow: hidden;
 }
@@ -522,7 +522,7 @@
 .asset-toolbar-panel {
   margin-bottom: 0;
   padding: 16px 18px;
-  background: linear-gradient(180deg, rgba(249, 244, 237, 0.9) 0%, rgba(255, 252, 247, 0.98) 100%);
+  background: var(--panel);
 }
 .asset-toolbar--desktop {
   display: grid;
@@ -633,7 +633,7 @@
   letter-spacing: 0.18px;
 }
 .asset-table tbody tr:focus-visible td {
-  background: #f8f1e9;
+  background: var(--panel-alt);
 }
 @media (max-width: 1280px) and (min-width: 769px) {
   .asset-table-card .table-wrapper {
@@ -807,7 +807,7 @@
   width: fit-content;
   padding: 6px 10px;
   border-radius: 999px;
-  background: rgba(214, 144, 92, 0.14);
+  background: rgba(0, 122, 255, 0.14);
   color: var(--accent);
   font-size: 0.72rem;
   font-weight: 700;
@@ -992,7 +992,7 @@
   min-width: 42px;
   padding: 4px 8px;
   border-radius: 999px;
-  background: rgba(255, 248, 241, 0.92);
+  background: var(--panel);
   color: var(--ink);
   font-size: 0.72rem;
   font-weight: 700;
@@ -1446,7 +1446,7 @@
 .mobile-more-menu summary { cursor:pointer; list-style:none; }
 .mobile-more-menu__items { position:absolute; right:0; top:100%; z-index:100; min-width:190px; max-height:70vh; overflow:auto; background:var(--surface, #fff); border:1px solid var(--border, #ddd); border-radius:12px; padding:8px; box-shadow:0 8px 24px #0002; }
 .mobile-more-menu__items .mobile-top-shell__link { display:flex; padding:12px; }
-.approval-age-notice { grid-column:1/-1; padding:10px 14px; color:var(--warning, #875100); background:#fff5df; border-radius:8px; }
+.approval-age-notice { grid-column:1/-1; padding:10px 14px; color:var(--warning, #875100); background:var(--warning-soft); border-radius:8px; }
 .lightbox-close { position:absolute; top:20px; right:20px; background:white; color:#222; }
 @media (min-width:1100px) {
   .approval-task-card { display:grid; grid-template-columns:minmax(180px, 1fr) minmax(240px, 1.4fr) minmax(180px, auto); grid-template-areas:"head items footer" "summary items footer"; }

@@ -3,6 +3,8 @@
 面向实验室、课题组和小型设备中心的器材借用与归还管理系统。  
 项目同时提供 **PC端管理后台** 和 **移动端操作界面**，覆盖器材借用、审批、交付、归还、入库、通知、审计和图片存档等完整闭环。
 
+**1.9.0** 统一了手机和桌面的导航、颜色与操作方式，增加已审批未交付订单的取消流程、照片清理重试队列，以及停服前的版本检查。安装和恢复说明见 [1.9.0 运维说明](docs/release-1.9.md)。
+
 1.8.0 的修复、架构评估和发布步骤见 [阶段六：审查加固](docs/stages/stage-6-review-hardening.md)。本版包含数据库迁移及授权图片路由调整，上线前需按该文档核对迁移和 Nginx。
 
 已有服务器继续使用 [一键更新脚本](docs/server-update.md)：保持源码与运行目录分离，自动备份并在迁移失败时停止发布。
@@ -174,7 +176,8 @@ DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/equipment_mgm
 SECRET_KEY=change-me-to-a-random-secret-key
 ACCESS_TOKEN_EXPIRE_MINUTES=480
 SUPER_ADMIN_USERNAME=admin
-SUPER_ADMIN_PASSWORD=admin
+# 空数据库首次启动前必须填写至少 12 位独立密码
+SUPER_ADMIN_PASSWORD=
 SUPER_ADMIN_EMAIL=admin@example.com
 UPLOAD_DIR=./uploads
 ```

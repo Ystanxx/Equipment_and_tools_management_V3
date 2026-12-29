@@ -6,17 +6,17 @@ Router.register('login', async () => {
     <div class="login-page">
       <div class="login-page__card">
         <div class="login-page__header">
-          <img src="/logo.svg" alt="Lily Lab 器材借还" class="login-page__logo-img" />
+          <div class="ll-brand"><span aria-hidden="true" class="ll-icon">${Utils.svgIcon("box")}</span>Lily Lab</div>
           <h1 class="login-page__title">器材管理系统</h1>
         </div>
         <div class="auth-form">
           <div class="form-group">
             <label class="form-label" for="login-username">用户名</label>
-            <input type="text" id="login-username" class="form-input" placeholder="请输入用户名">
+            <input type="text" id="login-username" autocomplete="username" class="form-input" placeholder="请输入用户名">
           </div>
           <div class="form-group">
             <label class="form-label" for="login-password">密码</label>
-            <input type="password" id="login-password" class="form-input" placeholder="请输入密码">
+            <input type="password" id="login-password" autocomplete="current-password" class="form-input" placeholder="请输入密码">
           </div>
           <div class="auth-form__remember">
             <label class="switch-row" for="login-remember">
@@ -33,7 +33,7 @@ Router.register('login', async () => {
           <a href="#register" class="text-sm text-accent">还没有账号？注册新用户</a>
         </div>
       </div>
-          <p class="login-page__copyright text-xs text-muted">当前版本 v1.8.0</p>
+          <p class="login-page__copyright text-xs text-muted">当前版本 v1.9.0</p>
     </div>`;
 
   // Bind login
@@ -90,7 +90,7 @@ Router.register('register', async () => {
     <div class="login-page">
       <div class="login-page__card" style="max-width:480px;">
         <div class="login-page__header">
-          <img src="/logo.svg" alt="Lily Lab 器材借还" class="login-page__logo-img" />
+          <div class="ll-brand"><span aria-hidden="true" class="ll-icon">${Utils.svgIcon("box")}</span>Lily Lab</div>
           <h1 class="login-page__title">注册账号</h1>
           <p class="login-page__subtitle">填写信息后提交，等待管理员审核通过即可使用</p>
         </div>

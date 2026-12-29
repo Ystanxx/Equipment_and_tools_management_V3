@@ -26,6 +26,22 @@ function setup() {
   return {context, evaluate, callbacks, elements};
 }
 
+test('responsive navigation preserves permissions and the cart entry', () => {
+  const {context: c, evaluate} = setup();
+  const catalog = () => evaluate(`renderWorkspace('asset-list', '<section class="catalog"></section>')`);
+  const admin = catalog();
+  for (const name of ['dashboard','managed-assets','user-mgmt','borrow-approvals','return-approvals','profile','notifications']) {
+    assert.ok(admin.includes('href="#' + name + '"'));
+  }
+  c.Api.setUser({id:'student',role:'USER'});
+  c.Api.addToCart({id:'gear1',name:'仪器'});
+  const student = catalog();
+  assert.doesNotMatch(student, /#managed-assets|#system-configs|#user-mgmt|#borrow-approvals/);
+  assert.match(student, /data-cart-count>1</);
+  assert.match(student, /aria-current="page"/);
+  assert.match(student, /ll-dock/);
+});
+
 test('summary errors show unavailable and preserve explicitly stale values', async()=>{
   const {context:c,evaluate:e} = setup();
   c.Api.getDashboardSummary = async()=>{throw new Error('offline');};

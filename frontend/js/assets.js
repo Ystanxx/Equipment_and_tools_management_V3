@@ -80,112 +80,78 @@ Router.register('managed-assets', async (params) => {
 });
 
 function renderBorrowAssetList(app, assets, total, page, pageSize, keyword, statusFilter, categoryId, user, summary = {}, categories = []) {
-  const isMobile = window.innerWidth <= 768;
-  const isAdmin = user && (user.role === 'ASSET_ADMIN' || user.role === 'SUPER_ADMIN');
   const stockCount = Number.isFinite(summary.stockCount) ? summary.stockCount : assets.filter(a => a.status === 'IN_STOCK').length;
   const summaryTotal = Number.isFinite(summary.summaryTotal) ? summary.summaryTotal : total;
   const maxItems = Api.getSystemConfig('borrow_order_max_items', 20);
   const totalPages = Math.ceil(total / pageSize);
   const getDisplayStatus = (asset) => asset.display_status || asset.status;
 
-  const renderAssetMedia = (asset) => {
-    const previewSrc = asset.preview_thumb_path || asset.preview_file_path;
-    if (previewSrc) {
-      return `<div class="asset-card__media">
-        <img src="/uploads/${Utils.escapeHtml(previewSrc)}" alt="${Utils.escapeHtml(asset.name)}" loading="lazy">
-      </div>`;
-    }
-    return `<div class="asset-card__media asset-card__media--placeholder">
-      <div class="asset-card__media-icon">${Utils.svgIcon('box')}</div>
-      <span class="asset-card__media-text">暂无图片</span>
-    </div>`;
-  };
-
+  const selected = new Set(Api.getCart().map(item => item.id));
+  const addLabel = added => added
+    ? '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 10l5 5L17 5"/></svg>已加入'
+    : `${Utils.svgIcon('plus')}加入`;
+  const cards = assets.map(asset => {
+    const name = Utils.escapeHtml(asset.name);
+    const image = asset.preview_thumb_path || asset.preview_file_path;
+    const status = getDisplayStatus(asset);
+    const added = selected.has(asset.id);
+    const canAdd = asset.status === 'IN_STOCK';
+    const label = Utils.statusMap[status]?.label || '不可借';
+    return `<article class="gear${added && canAdd ? ' gear--selected' : ''}">
+      <a class="gear-link" href="${buildRouteHref('asset-detail', {id: asset.id, from: 'asset-list'})}">
+        <div class="gear-media">${image ? `<img src="/uploads/${Utils.escapeHtml(image)}" alt="" loading="lazy">`
+          : `<span class="gear-empty">${Utils.svgIcon('box')}暂无图片</span>`}</div>
+        <h2>${name}</h2>
+        <span class="gear-code">${Utils.escapeHtml(asset.asset_code)} · ${Utils.escapeHtml(asset.location_name || '位置未设置')}</span>
+      </a>
+      <div class="gear-actions">
+        <span class="availability" data-state="${status}">${label}</span>
+        ${canAdd ? `<button type="button" class="gear-toggle" data-id="${asset.id}" aria-pressed="${added}"
+          aria-label="${name} 加入借用单">${addLabel(added)}</button>` : ''}
+      </div>
+    </article>`;
+  }).join('');
+  const href = next => Utils.escapeHtml(buildRouteHref('asset-list', {
+    page: next, page_size: pageSize, keyword, status: statusFilter, category_id: categoryId,
+  }));
   const bodyHtml = `
-    <div class="borrow-browser borrow-browser--pc">
-      <div class="borrow-browser__header">
-        <div>
-          <h1 style="font-size:1.5rem;">器材借用</h1>
-          <p class="text-xs text-muted">共 ${summaryTotal} 件器材 · ${stockCount} 件在库可借</p>
+    <section class="catalog">
+      <div class="catalog-head">
+        <div class="catalog-heading">
+          <h1>器材借用</h1>
+          <p>${summaryTotal} 件器材 · ${stockCount} 件在库</p>
         </div>
-        <div class="borrow-browser__summary">
-          <span class="tag">总计 ${summaryTotal} 件</span>
-          <span class="chip chip--stock">在库 ${stockCount} 件</span>
-        </div>
-      </div>
-
-      <div class="card borrow-browser__surface">
-        <div class="borrow-browser__toolbar">
-          <div class="asset-search-wrap borrow-browser__search">
-            <div class="search-bar asset-search-bar">
+        <div class="catalog-tools">
+          <div class="asset-search-wrap">
+            <div class="catalog-search">
               ${Utils.svgIcon('search')}
-              <input type="text" id="user-search" aria-label="搜索器材名称、编号或拼音" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="asset-search-suggestions" placeholder="搜索名称、编号或拼音" value="${Utils.escapeHtml(keyword)}" autocomplete="off">
+              <input type="search" id="user-search" aria-label="搜索器材名称、编号或拼音" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="asset-search-suggestions" placeholder="搜索名称、编号或拼音" value="${Utils.escapeHtml(keyword)}" autocomplete="off" enterkeyhint="search">
             </div>
-            <div id="asset-search-suggestions" role="listbox" class="asset-search-suggestions hidden"></div>
+            <div id="asset-search-suggestions" role="listbox" aria-label="搜索建议" class="asset-search-suggestions hidden"></div>
           </div>
-          <select id="user-page-size" class="form-select borrow-browser__page-size">
-            ${[10, 20, 50, 100].map(size => `<option value="${size}" ${pageSize === size ? 'selected' : ''}>每页 ${size} 条</option>`).join('')}
-          </select>
-        </div>
-
-        <div class="borrow-browser__filters borrow-browser__filters--card chip-row">
-          <button type="button" class="chip ${!statusFilter ? 'chip--active' : 'chip--outline'}" data-status="">全部</button>
-          <button type="button" class="chip ${statusFilter === 'IN_STOCK' ? 'chip--active' : 'chip--outline'}" data-status="IN_STOCK">在库</button>
-          <button type="button" class="chip ${statusFilter === 'BORROWED' ? 'chip--active' : 'chip--outline'}" data-status="BORROWED">借出</button>
-        </div>
-
-        <div class="borrow-browser__filters borrow-browser__filters--card chip-row" style="margin-top:6px;">
-          <button type="button" class="chip ${!categoryId ? 'chip--active' : 'chip--outline'}" data-category="">全部分类</button>
-          ${categories.map(c => `<button type="button" class="chip ${categoryId === String(c.id) ? 'chip--active' : 'chip--outline'}" data-category="${c.id}">${Utils.escapeHtml(c.name)}</button>`).join('')}
+          <div class="catalog-filters" role="group" aria-label="器材筛选">
+            ${[['', '全部'], ['IN_STOCK', '在库'], ['BORROWED', '借出']].map(([value, label]) =>
+              `<button type="button" aria-pressed="${statusFilter === value}" data-status="${value}">${label}</button>`).join('')}
+            <select id="user-category" aria-label="器材分类">
+              <option value="">全部分类</option>
+              ${categories.map(c => `<option value="${c.id}" ${categoryId === String(c.id) ? 'selected' : ''}>${Utils.escapeHtml(c.name)}</option>`).join('')}
+            </select>
+          </div>
         </div>
       </div>
-
-      <div class="asset-grid asset-grid--borrow">
-        ${assets.length === 0 ? `<div class="empty-state" style="grid-column:1/-1;"><p>${keyword || statusFilter || categoryId ? '没有符合筛选条件的器材' : '暂无器材'}</p><button class="btn btn--outline" onclick="Router.navigate('asset-list')">清空筛选</button></div>` :
-          assets.map(a => `
-            <div class="asset-card asset-card--borrow" data-id="${a.id}">
-              ${renderAssetMedia(a)}
-              <div class="asset-card__body">
-                <div class="asset-card__header">
-                  <div style="min-width:0;">
-                    <div class="asset-card__title">${Utils.escapeHtml(a.name)}</div>
-                    <div class="asset-card__code">${Utils.escapeHtml(a.asset_code)} · ${Utils.escapeHtml(a.asset_type_name || '未设置性质')}</div>
-                  </div>
-                  ${Utils.statusChip(getDisplayStatus(a))}
-                </div>
-                <div class="asset-card__meta-list">
-                  <div class="asset-card__meta"><span>${Utils.escapeHtml(a.category_name || '未分类')}</span></div>
-                  <div class="asset-card__meta"><span>${Utils.escapeHtml(a.location_name || '未设置位置')}</span></div>
-                  <div class="asset-card__meta"><span>${Utils.escapeHtml((`${a.brand || ''} ${a.model || ''}`).trim() || '暂无品牌 / 型号')}</span></div>
-                </div>
-                <div class="asset-card__footer">
-                  <span class="asset-card__availability ${a.status === 'IN_STOCK' ? 'asset-card__availability--stock' : 'asset-card__availability--disabled'}">${a.status === 'IN_STOCK' ? '在库可借' : '当前不可借'}</span>
-                  ${a.status === 'IN_STOCK'
-                    ? `<button class="btn btn--secondary btn--sm add-cart-btn" data-id="${a.id}" data-code="${Utils.escapeHtml(a.asset_code)}" data-name="${Utils.escapeHtml(a.name)}" data-loc="${Utils.escapeHtml(a.location_name || '')}">添加到借用单</button>`
-                    : `<button class="btn btn--outline btn--sm" disabled>${a.status === 'BORROWED' ? '已借出' : '不可借用'}</button>`}
-                </div>
-              </div>
-            </div>
-          `).join('')}
+      <div class="gear-grid">
+        ${cards || `<div class="empty-state"><p>${keyword || statusFilter || categoryId ? '没有符合筛选条件的器材' : '暂无器材'}</p><a class="btn btn--outline" href="#asset-list">清空筛选</a></div>`}
       </div>
-
-      ${totalPages > 1 ? `
-        <div class="flex-center gap-sm borrow-browser__pagination">
-          ${page > 1 ? `<a class="btn btn--outline btn--sm" href="${Utils.escapeHtml(buildRouteHref('asset-list', {page: page - 1, page_size: pageSize, keyword, status: statusFilter, category_id: categoryId}))}">上一页</a>` : ''}
-          <span class="text-sm text-muted">${page} / ${totalPages}</span>
-          ${page < totalPages ? `<a class="btn btn--outline btn--sm" href="${Utils.escapeHtml(buildRouteHref('asset-list', {page: page + 1, page_size: pageSize, keyword, status: statusFilter, category_id: categoryId}))}">下一页</a>` : ''}
-        </div>` : ''}
-    </div>`;
-
-  if (isMobile && isAdmin) {
-    app.innerHTML = renderMobileAdminShell('asset-list', bodyHtml);
-  } else if (isMobile) {
-    app.innerHTML = renderMobileUserShell('asset-list', bodyHtml, { showBottomNav: true });
-  } else if (isAdmin) {
-    app.innerHTML = renderPcLayout('asset-list', bodyHtml);
-  } else {
-    app.innerHTML = renderUserLayout('asset-list', bodyHtml);
-  }
+      <nav class="catalog-pages" aria-label="器材分页">
+        ${page > 1 ? `<a href="${href(page - 1)}">上一页</a>` : ''}
+        ${totalPages > 1 ? `<span>${page} / ${totalPages}</span>` : ''}
+        ${page < totalPages ? `<a href="${href(page + 1)}">下一页</a>` : ''}
+        <select id="user-page-size" aria-label="每页数量">
+          ${[10, 20, 50, 100].map(size => `<option value="${size}" ${pageSize === size ? 'selected' : ''}>每页 ${size} 件</option>`).join('')}
+        </select>
+      </nav>
+    </section>`;
+  app.innerHTML = renderWorkspace('asset-list', bodyHtml);
 
   // ----- 搜索下拉建议 -----
   const searchInput = document.getElementById('user-search');
@@ -248,6 +214,7 @@ function renderBorrowAssetList(app, assets, total, page, pageSize, keyword, stat
 
   // keydown 事件 — 键盘导航 + Enter 回车
   searchInput.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       closeSuggestions();
       return;
@@ -296,67 +263,33 @@ function renderBorrowAssetList(app, assets, total, page, pageSize, keyword, stat
     });
   }
 
-  // 点击搜索框外部关闭下拉
-  document.addEventListener('click', function (e) {
-    var wrap = document.querySelector('.asset-search-wrap');
-    if (wrap && !wrap.contains(e.target)) {
-      closeSuggestions();
-    }
+  app.querySelector('.catalog').addEventListener('click', event => {
+    if (!event.target.closest('.asset-search-wrap')) closeSuggestions();
   });
-  document.getElementById('user-page-size').addEventListener('change', (e) => {
-    Router.navigate('asset-list', { keyword, status: statusFilter, category_id: categoryId, page: 1, page_size: e.target.value });
+  const filter = (status, category = categoryId, size = pageSize) => Router.navigate('asset-list', {
+    keyword: searchInput.value.trim(), status, category_id: category, page: 1, page_size: size,
   });
-
-  // Chip filter（状态 + 分类）
-  document.querySelectorAll('.chip-row .chip').forEach(chip => {
-    chip.addEventListener('click', () => {
-      const newStatus = 'status' in chip.dataset ? chip.dataset.status : statusFilter;
-      const newCategory = 'category' in chip.dataset ? chip.dataset.category : categoryId;
-      Router.navigate('asset-list', { keyword, status: newStatus, category_id: newCategory, page_size: pageSize });
-    });
+  searchInput.addEventListener('search', () => {
+    if (!searchInput.value && keyword) filter(statusFilter);
   });
-
-  // Add to cart
-  const selectedIds = new Set(Api.getCart().map(item => item.id));
-  document.querySelectorAll('.add-cart-btn').forEach(button => {
-    if (selectedIds.has(button.dataset.id)) { button.disabled = true; button.textContent = '已添加'; }
+  document.getElementById('user-page-size').addEventListener('change', e => filter(statusFilter, categoryId, e.target.value));
+  document.getElementById('user-category').addEventListener('change', e => filter(statusFilter, e.target.value));
+  app.querySelectorAll('[data-status]').forEach(button => {
+    button.addEventListener('click', () => filter(button.dataset.status));
   });
-  const cartBar = document.createElement('a');
-  cartBar.href = '#borrow-cart';
-  cartBar.className = 'borrow-cart-shortcut btn btn--primary';
-  const updateCartBar = () => {
-    const count = Api.getCart().length;
-    cartBar.textContent = `已选 ${count} 件 · 去提交`;
-    cartBar.classList.toggle('hidden', count === 0);
-  };
-  updateCartBar();
-  app.appendChild(cartBar);
-  document.querySelectorAll('.add-cart-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const ok = Api.addToCart({
-        id: btn.dataset.id,
-        asset_code: btn.dataset.code,
-        name: btn.dataset.name,
-        location_name: btn.dataset.loc,
-      });
-      if (ok) {
-        Utils.showToast('已添加到借用单');
-        btn.textContent = '已添加';
-        btn.disabled = true;
-        updateCartBar();
-      } else {
-        Utils.showToast(`已在借用单中或借用单已满 (${maxItems})`, 'error');
+  app.querySelectorAll('.gear-toggle').forEach(button => {
+    const asset = assets.find(item => item.id === button.dataset.id);
+    button.addEventListener('click', () => {
+      const added = Api.getCart().some(item => item.id === asset.id);
+      if (added) Api.removeFromCart(asset.id);
+      else if (!Api.addToCart(asset)) {
+        Utils.showToast(`已达到借用上限（${maxItems} 件）`, 'error');
+        return;
       }
-    });
-  });
-
-  // Card click
-  document.querySelectorAll('.asset-card').forEach(card => {
-    card.style.cursor = 'pointer';
-    card.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      Router.navigate('asset-detail', { id: card.dataset.id, from: 'asset-list' });
+      button.closest('.gear').classList.toggle('gear--selected', !added);
+      button.setAttribute('aria-pressed', String(!added));
+      button.innerHTML = addLabel(!added);
+      Utils.showToast(added ? '已从借用单移除' : '已加入借用单');
     });
   });
 }
@@ -854,8 +787,14 @@ Router.register('asset-form', async (params) => {
     locations = locRes.data || [];
 
     if (user.role === 'SUPER_ADMIN') {
-      const usersRes = await Api.listUsers({ page_size: 100 });
-      admins = (usersRes.data.items || []).filter(u => u.role === 'ASSET_ADMIN' || u.role === 'SUPER_ADMIN');
+      const active = [];
+      for (let page = 1; ; page++) {
+        const { data } = await Api.listUsers({ status: 'ACTIVE', page, page_size: 100 });
+        const batch = data.items || [];
+        active.push(...batch);
+        if (!batch.length || active.length >= data.total || batch.length < 100) break;
+      }
+      admins = active.filter(u => u.status === 'ACTIVE' && ['ASSET_ADMIN', 'SUPER_ADMIN'].includes(u.role));
     }
 
     if (isEdit) {

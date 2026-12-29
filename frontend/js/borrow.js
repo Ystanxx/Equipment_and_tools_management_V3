@@ -148,6 +148,15 @@ function showBorrowCartToast(target, message) {
   Utils.showToast(message, 'error');
 }
 
+function loanReminder(order) {
+  if (order.status === 'READY_FOR_PICKUP') return approvalDateNotice(order);
+  if (!['BORROWED', 'DELIVERED', 'PARTIALLY_RETURNED', 'RETURN_REJECTED'].includes(order.status)) return '';
+  if (!order.expected_return_date) return '<small class="loan-note">未填预计归还日</small>';
+  const due = Date.parse(order.expected_return_date + 'T00:00:00+08:00');
+  const days = Math.floor((Date.now() - due) / 86400000);
+  return Number.isFinite(days) && days > 0 ? `<small class="loan-note loan-note--late">逾期 ${days} 天</small>` : '';
+}
+
 function approvalDateNotice(order) {
   if (!['PENDING_APPROVAL', 'PARTIALLY_APPROVED', 'READY_FOR_PICKUP'].includes(order.status)) return '';
   const created = Date.parse(order.created_at);
@@ -393,6 +402,7 @@ async function openBorrowApprovalPanel(task, params = {}) {
 
   const footerHtml = `
     <button class="btn btn--outline approval-panel-close-btn" type="button">关闭</button>
+    ${order.can_cancel && order.status === 'READY_FOR_PICKUP' ? '<button class="btn btn--outline approval-panel-cancel-btn" type="button">取消订单</button>' : ''}
     ${canDeliver ? '<button class="btn btn--primary approval-panel-deliver-btn" type="button">确认交付</button>' : ''}
     ${canApproveTask ? '<button class="btn btn--danger approval-panel-reject-btn" type="button">驳回</button>' : ''}
     ${canApproveTask ? '<button class="btn btn--primary approval-panel-approve-btn" type="button">通过</button>' : ''}
@@ -425,6 +435,13 @@ async function openBorrowApprovalPanel(task, params = {}) {
       Utils.showToast('已驳回');
       Router.navigate('borrow-approvals', buildBorrowApprovalParams(statusFilter, page));
     }, true);
+  });
+
+  panel.overlay.querySelector('.approval-panel-cancel-btn')?.addEventListener('click', () => {
+    confirmCancellation(order.id, () => {
+      panel.close();
+      Router.navigate('borrow-approvals', buildBorrowApprovalParams(statusFilter, page));
+    });
   });
 
   panel.overlay.querySelector('.approval-panel-deliver-btn')?.addEventListener('click', () => {
@@ -481,11 +498,11 @@ Router.register('my-orders', async (params) => {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const currentPage = Math.min(page, totalPages);
 
-  if (isAdmin) {
+  if (isAdmin && !isMobile) {
     const tableRows = orders.map(order => {
       const statusMeta = equipmentOrderStatusMap[order.status] || { label: order.status, class: '' };
       return `<tr data-id="${order.id}">
-        <td><a class="data-table__link" href="#order-detail?id=${order.id}&status_group=${statusGroup}">${Utils.escapeHtml(order.order_no)}</a></td>
+        <td><a class="data-table__link" href="#order-detail?id=${order.id}&status_group=${statusGroup}">${Utils.escapeHtml(order.order_no)}</a>${loanReminder(order)}</td>
         <td>${order.item_count} 件</td>
         <td><span class="chip ${statusMeta.class}">${statusMeta.label}</span></td>
         <td>${Utils.formatDateTime(order.created_at)}</td>
@@ -496,10 +513,10 @@ Router.register('my-orders', async (params) => {
       <div class="page-header">
         <div class="page-header__info">
           <h1 class="page-header__title">我的订单</h1>
-          <p class="page-header__desc">展示当前账号提交的完整借用闭环订单 · 当前筛选：${orderFilterLabel}</p>
+          <p class="page-header__desc">${orderFilterLabel} · ${total} 张订单</p>
         </div>
         <div class="page-header__actions">
-          <select id="my-orders-status-group" class="form-select">
+          <select aria-label="订单筛选" id="my-orders-status-group" class="form-select">
             ${orderFilterOptions.map((option) => `<option value="${option.value}" ${statusGroup === option.value ? 'selected' : ''}>${option.label}</option>`).join('')}
           </select>
         </div>
@@ -508,7 +525,7 @@ Router.register('my-orders', async (params) => {
         <div class="table-card__head">
           <div>
             <div class="table-card__title">订单列表</div>
-            <div class="table-card__desc">按统一订单视图展示借出、归还和入库完整闭环</div>
+            <div class="table-card__desc">查看借用、归还及入库进度</div>
           </div>
           <span class="tag">${orderFilterLabel} ${total} 条</span>
         </div>
@@ -540,7 +557,7 @@ Router.register('my-orders', async (params) => {
       <div class="stack--md">
         <div>
           <h1 style="font-size:1.5rem;margin-bottom:8px;">我的订单</h1>
-          <p class="text-sm text-muted">展示当前账号提交的完整借用闭环订单 · 当前筛选：${orderFilterLabel}</p>
+          <p class="text-sm text-muted">${orderFilterLabel} · ${total} 张订单</p>
         </div>
         <div class="card stack--sm" style="padding:16px;">
           <label class="form-label" for="my-orders-status-group-mobile">订单筛选</label>
@@ -549,12 +566,12 @@ Router.register('my-orders', async (params) => {
           </select>
         </div>
       </div>
-      <div class="asset-grid">
+      <div class="asset-grid loan-cards">
         ${orders.length === 0 ? '<div class="empty-state" style="grid-column:1/-1;"><p>暂无订单</p></div>' :
           orders.map(order => {
             const statusMeta = equipmentOrderStatusMap[order.status] || { label: order.status, class: '' };
             return `
-              <div class="asset-card" data-id="${order.id}" style="cursor:pointer;">
+              <a class="asset-card" href="${buildRouteHref('order-detail', {id: order.id, status_group: statusGroup})}">
                 <div class="asset-card__header">
                   <div>
                     <div class="asset-card__title">${Utils.escapeHtml(order.order_no)}</div>
@@ -562,8 +579,8 @@ Router.register('my-orders', async (params) => {
                   </div>
                   <span class="chip ${statusMeta.class}">${statusMeta.label}</span>
                 </div>
-                <div class="asset-card__meta">${Utils.formatDateTime(order.created_at)}</div>
-              </div>`;
+                <div class="asset-card__meta">${Utils.formatDateTime(order.created_at)}</div>${loanReminder(order)}
+              </a>`;
           }).join('')}
       </div>
       ${totalPages > 1 ? `
@@ -582,9 +599,7 @@ Router.register('my-orders', async (params) => {
     document.getElementById('my-orders-status-group-mobile')?.addEventListener('change', (event) => {
       Router.navigate('my-orders', { page: 1, status_group: event.target.value });
     });
-    document.querySelectorAll('.asset-card[data-id]').forEach(card => {
-      card.addEventListener('click', () => Router.navigate('order-detail', { id: card.dataset.id, status_group: statusGroup }));
-    });
+
   }
 });
 
@@ -614,7 +629,7 @@ Router.register('order-detail', async (params) => {
   const statusMeta = equipmentOrderStatusMap[order.status] || { label: order.status, class: '' };
   const borrowStage = order.borrow_order;
   const canDeliver = Boolean(borrowStage?.can_deliver);
-  const canCancel = borrowStage && order.applicant_id === user.id && order.status === 'PENDING_BORROW_APPROVAL' && borrowStage.status === 'PENDING_APPROVAL';
+  const canCancel = Boolean(borrowStage?.can_cancel);
   const canReturn = borrowStage && order.applicant_id === user.id && ['BORROWED', 'PARTIALLY_RETURNED', 'RETURN_REJECTED'].includes(order.status);
 
   const borrowTaskStatusMap = {
@@ -634,7 +649,7 @@ Router.register('order-detail', async (params) => {
     <div class="stack stack--page">
       <div class="page-header">
         <div class="page-header__info">
-          <h1 class="page-header__title">${Utils.escapeHtml(order.order_no)}</h1>
+          <h1 class="page-header__title">${Utils.escapeHtml(order.order_no)}</h1>${loanReminder(order)}
           <p class="page-header__desc">申请人：${Utils.escapeHtml(order.applicant_name || '-')} · ${Utils.formatDateTime(order.created_at)}</p>
         </div>
         <div class="page-header__actions">
@@ -798,11 +813,7 @@ Router.register('order-detail', async (params) => {
   const cancelBtn = document.getElementById('order-cancel-btn');
   if (cancelBtn && borrowStage) {
     cancelBtn.addEventListener('click', () => {
-      _showApprovalModal('取消订单', '确认取消该借用订单？此操作不可撤销。', async () => {
-        await Api.cancelBorrowOrder(borrowStage.id);
-        Utils.showToast('订单已取消');
-        Router.navigate('my-orders');
-      });
+      confirmCancellation(borrowStage.id, () => Router.navigate('my-orders'));
     });
   }
 
@@ -853,7 +864,7 @@ Router.register('borrow-detail', async (params) => {
 
   const sm = borrowStatusMap[order.status] || { label: order.status, class: '' };
   const canDeliver = Boolean(order.can_deliver);
-  const canCancel = order.applicant_id === user.id && order.status === 'PENDING_APPROVAL';
+  const canCancel = Boolean(order.can_cancel);
   const canReturn = order.applicant_id === user.id && (order.status === 'DELIVERED' || order.status === 'PARTIALLY_RETURNED');
 
   // Load borrow order photos & timeline
@@ -872,7 +883,7 @@ Router.register('borrow-detail', async (params) => {
     <div class="stack stack--page">
       <div class="page-header">
         <div class="page-header__info">
-          <h1 class="page-header__title">${Utils.escapeHtml(order.order_no)}</h1>
+          <h1 class="page-header__title">${Utils.escapeHtml(order.order_no)}</h1>${loanReminder(order)}
           <p class="page-header__desc">申请人：${Utils.escapeHtml(order.applicant_name || '-')} · ${Utils.formatDateTime(order.created_at)}</p>
         </div>
         <div class="page-header__actions">
@@ -1002,11 +1013,7 @@ Router.register('borrow-detail', async (params) => {
   const cancelBtn = document.getElementById('cancel-btn');
   if (cancelBtn) {
     cancelBtn.addEventListener('click', () => {
-      _showApprovalModal('取消借用单', '确认取消该借用单？此操作不可撤销。', async () => {
-        await Api.cancelBorrowOrder(order.id);
-        Utils.showToast('借用单已取消');
-        Router.navigate('my-orders');
-      });
+      confirmCancellation(order.id, () => Router.navigate('my-orders'));
     });
   }
 
@@ -1110,6 +1117,7 @@ Router.register('borrow-approvals', async (params) => {
           </div>
           <div class="approval-task-card__summary">
             <span class="approval-task-card__stamp">${Utils.formatDateTime(order.created_at)}</span>
+            ${loanReminder(order)}
             <span class="text-xs text-muted">${order.item_count} 件设备</span>
           </div>
           <div class="approval-task-card__items">
@@ -1255,7 +1263,18 @@ Router.register('borrow-approvals', async (params) => {
 });
 
 // ===== Shared Approval Modal =====
-function _showApprovalModal(title, desc, onConfirm, requireComment = false) {
+function confirmCancellation(id, onSuccess) {
+  _showApprovalModal('取消订单', '请先确认所有器材均未交付。取消后会释放占用并保留审批记录，此操作无法撤销。', async () => {
+    await Api.cancelBorrowOrder(id);
+    Utils.showToast('订单已取消');
+    onSuccess();
+  }, false, { destructive: true });
+}
+
+function _showApprovalModal(title, desc, onConfirm, requireComment = false, options = {}) {
+  const destructive = Boolean(options.destructive);
+  const withComment = requireComment || (!destructive && !['确认交付', '确认入库'].includes(title));
+  const confirmLabel = destructive ? '取消订单' : '确认';
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.innerHTML = `
@@ -1265,14 +1284,14 @@ function _showApprovalModal(title, desc, onConfirm, requireComment = false) {
         <button class="modal__close" id="modal-close" aria-label="关闭">&times;</button>
       </div>
       <p class="text-sm text-muted" style="margin-bottom:12px;">${Utils.escapeHtml(desc)}</p>
-      <div class="form-group">
+      ${withComment ? `<div class="form-group">
         <label class="form-label" for="modal-comment">审批意见${requireComment ? '' : '（选填）'}</label>
         <textarea id="modal-comment" class="form-textarea" placeholder="填写审批意见..." style="min-height:60px;"></textarea>
-      </div>
+      </div>` : ''}
       <div id="modal-error" class="form-error hidden" role="alert"></div>
       <div class="modal__footer">
-        <button class="btn btn--outline btn--sm" id="modal-cancel">取消</button>
-        <button class="btn btn--primary btn--sm" id="modal-confirm">确认</button>
+        <button class="btn btn--outline btn--sm" id="modal-cancel">${destructive ? '保留订单' : '取消'}</button>
+        <button class="btn ${destructive ? 'btn--danger' : 'btn--primary'} btn--sm" id="modal-confirm">${confirmLabel}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -1284,7 +1303,7 @@ function _showApprovalModal(title, desc, onConfirm, requireComment = false) {
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
   overlay.querySelector('#modal-confirm').addEventListener('click', async () => {
-    const comment = overlay.querySelector('#modal-comment').value.trim() || null;
+    const comment = overlay.querySelector('#modal-comment')?.value.trim() || null;
     if (requireComment && !comment) {
       const err = overlay.querySelector('#modal-error');
       err.textContent = '请填写原因';
@@ -1304,7 +1323,7 @@ function _showApprovalModal(title, desc, onConfirm, requireComment = false) {
       submitting = false;
       Utils.showToast(e.message, 'error');
       btn.disabled = false;
-      btn.textContent = '确认';
+      btn.textContent = confirmLabel;
     }
   });
 }

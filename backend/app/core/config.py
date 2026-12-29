@@ -15,7 +15,8 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
 
     SUPER_ADMIN_USERNAME: str = "admin"
-    SUPER_ADMIN_PASSWORD: str = "admin"
+    SUPER_ADMIN_PASSWORD: str = ""
+    ALLOWED_ORIGINS: str = "https://lily-lab.cn,https://www.lily-lab.cn"
     SUPER_ADMIN_EMAIL: str = "admin@example.com"
 
     UPLOAD_DIR: str = "./uploads"

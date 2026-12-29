@@ -99,6 +99,7 @@ Router.register('system-configs', async () => {
       desc: '维护邮件服务器、发件人和认证参数；空值会回退到后端 .env 配置。',
     },
   };
+  const emailEnabled = configs.some(item => item.key === 'enable_email_notifications' && item.value === true);
   const groupedConfigs = Object.entries(groupMeta)
     .map(([group, meta]) => ({ ...meta, items: configs.filter(item => item.group === group) }))
     .filter(section => section.items.length > 0);
@@ -111,7 +112,7 @@ Router.register('system-configs', async () => {
           <p class="page-header__desc">配置借用规则、图片策略、通知与邮件参数</p>
         </div>
         <div class="page-header__actions">
-          <button class="btn btn--secondary" id="config-test-email-btn">发送测试邮件</button>
+          <button class="btn btn--secondary" id="config-test-email-btn" ${emailEnabled ? '' : 'disabled'}>${emailEnabled ? '发送测试邮件' : '邮件已关闭'}</button>
           <button class="btn btn--primary" id="config-save-btn">保存配置</button>
         </div>
       </div>

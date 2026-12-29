@@ -279,28 +279,48 @@ def deliver_borrow_order(db: Session, order_id: uuid.UUID, deliverer: User) -> B
     return order
 
 
+def can_cancel(order: BorrowOrder, user: User) -> bool:
+    return bool(
+        (order.applicant_id == user.id or user.role == UserRole.SUPER_ADMIN)
+        and order.status in (BorrowOrderStatus.PENDING_APPROVAL, BorrowOrderStatus.PARTIALLY_APPROVED,
+                             BorrowOrderStatus.APPROVED, BorrowOrderStatus.READY_FOR_PICKUP)
+        and not order.delivered_at and not order.delivered_by
+        and not any(item.delivered_at or item.delivered_by for item in order.items)
+    )
+
+
 def cancel_borrow_order(db: Session, order_id: uuid.UUID, user: User) -> BorrowOrder:
     from app.services.borrow_lock import lock_borrow_order
     order = lock_borrow_order(db, order_id)
 
-    if order.applicant_id != user.id:
+    if order.applicant_id != user.id and user.role != UserRole.SUPER_ADMIN:
         raise HTTPException(status_code=403, detail="只能取消自己的借用单")
-    if order.status != BorrowOrderStatus.PENDING_APPROVAL:
-        raise HTTPException(status_code=400, detail="只有待审核状态的借用单可以取消")
-
+    if order.status in (BorrowOrderStatus.CANCELLED, BorrowOrderStatus.REJECTED):
+        raise HTTPException(status_code=409, detail="该借用单已结束")
+    if not can_cancel(order, user):
+        raise HTTPException(status_code=409, detail="订单已发生交付，请按归还流程办理")
+    ids = [item.asset_id for item in order.items]
+    assets = db.query(Asset).filter(Asset.id.in_(ids)).order_by(Asset.id).with_for_update(
+        of=Asset
+    ).populate_existing().all()
+    if (not assets or len(assets) != len(ids) or len(ids) != order.item_count
+            or any(asset.status != AssetStatus.PENDING_BORROW_APPROVAL for asset in assets)):
+        raise HTTPException(status_code=409, detail="器材占用状态异常，请先核对记录")
     order.status = BorrowOrderStatus.CANCELLED
-
-    # 恢复设备状态
-    for item in order.items:
-        asset = db.query(Asset).filter(Asset.id == item.asset_id).first()
-        if asset and asset.status == AssetStatus.PENDING_BORROW_APPROVAL:
-            asset.status = AssetStatus.IN_STOCK
+    for asset in assets:
+        asset.status = AssetStatus.IN_STOCK
 
     # 取消审批任务
     for task in order.approval_tasks:
         if task.status == ApprovalTaskStatus.PENDING:
             task.status = ApprovalTaskStatus.SKIPPED
 
+    for recipient in ({order.applicant_id} | {t.approver_id for t in order.approval_tasks}) - {user.id}:
+        notification_service.create(
+            db, recipient_id=recipient, title="借用单已取消",
+            content=f"借用单 {order.order_no} 已取消，{len(assets)} 件器材已解除占用。",
+            notification_type="BORROW_CANCELLED", related_type="BorrowOrder", related_id=order.id,
+        )
     equipment_order_service.sync_from_borrow_order(db, order.id)
     audit_service.log(
         db,

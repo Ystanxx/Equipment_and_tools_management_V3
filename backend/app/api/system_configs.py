@@ -36,6 +36,8 @@ def send_test_email(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_super_admin),
 ):
+    if not system_config_service.get_config_value(db, "enable_email_notifications"):
+        raise HTTPException(status_code=409, detail="邮件功能已关闭，不能发送测试邮件")
     target_email = str(body.to_email or current_user.email)
     if not email_service.is_smtp_configured(db):
         raise HTTPException(

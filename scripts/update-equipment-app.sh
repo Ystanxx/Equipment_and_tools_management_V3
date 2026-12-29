@@ -72,6 +72,13 @@ echo "========== 1. 获取发布分支：$BRANCH =========="
 git_src fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
 TARGET_COMMIT="$(git_src rev-parse --verify "refs/remotes/origin/$BRANCH^{commit}")"
 SOURCE_BEFORE="$(git_src rev-parse HEAD)"
+[[ -z "${EQUIPMENT_EXPECT_COMMIT:-}" || "$TARGET_COMMIT" == "$EQUIPMENT_EXPECT_COMMIT" ]] || fail "远端分支已移动，取消发布。"
+git_src merge-base --is-ancestor "$SOURCE_BEFORE" "$TARGET_COMMIT" || fail "目标未包含当前源码提交。"
+if [[ -f "$APP_DIR/.deployed-commit" ]]; then
+  LIVE_COMMIT="$(cat "$APP_DIR/.deployed-commit")"
+  [[ "$LIVE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail "现网提交标记无效。"
+  git_src merge-base --is-ancestor "$LIVE_COMMIT" "$TARGET_COMMIT" || fail "目标未包含当前运行提交。"
+fi
 git_src show "$TARGET_COMMIT:backend/app/manage.py" >/dev/null
 echo "目标提交：$TARGET_COMMIT"
 nginx -t
@@ -90,6 +97,12 @@ run_with_service_env() {
     --property="EnvironmentFile=$ENV_FILE" \
     --setenv="EQUIPMENT_ENV_FILE=$ENV_FILE" -- "$PYTHON" "$@"
 }
+
+run_with_service_env "$HELPER" preflight "$SRC_DIR" "$TARGET_COMMIT"
+if [[ "${EQUIPMENT_PREFLIGHT_ONLY:-0}" == 1 ]]; then
+  echo "预检通过，保持现网运行。"
+  exit 0
+fi
 
 echo "========== 2. 停服，备份数据库、代码和实际上传文件 =========="
 if systemctl is-active --quiet "$APP_SERVICE"; then WAS_ACTIVE=1; fi
@@ -111,7 +124,7 @@ PHASE=sync
 # exact release; dirty source checkouts were rejected before stopping the service.
 (umask 022; git_src switch --detach "$TARGET_COMMIT")
 RSYNC_EXCLUDES=(
-  --exclude '.git' --exclude '.venv' --exclude '.env' --exclude '.env.*'
+  --exclude '.deployed-commit' --exclude '.git' --exclude '.venv' --exclude '.env' --exclude '.env.*'
   --exclude 'backend/uploads' --exclude 'uploads' --exclude 'backups'
   --exclude 'media' --exclude 'storage' --exclude '*.sqlite' --exclude '*.sqlite3' --exclude '*.db'
 )

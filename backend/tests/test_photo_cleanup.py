@@ -110,3 +110,41 @@ def test_cleanup_disabled_skips(db):
 
     remaining = db.query(Attachment).filter(Attachment.related_id == order_id).count()
     assert remaining == 1
+
+
+def test_commit_failure_retry_and_reference_guard(db, tmp_path, monkeypatch):
+    from app.models.attachment import PendingFileDeletion
+    svc = photo_cleanup_service
+    uid = _ensure_user(db)
+    expired = _make_attachment(db, PhotoType.BORROW_ORDER, uuid.uuid4(), 500, uid)
+    keep = _make_attachment(db, PhotoType.BORROW_ORDER, uuid.uuid4(), 0, uid)
+    keep.thumb_path = expired.thumb_path
+    db.commit()
+    ident = expired.id
+    original = tmp_path / expired.file_path
+    thumb = tmp_path / expired.thumb_path
+    original.parent.mkdir()
+    original.write_bytes(b"original")
+    thumb.write_bytes(b"shared")
+    monkeypatch.setattr(svc, "SessionLocal", lambda: db)
+    monkeypatch.setattr(svc.settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(svc.system_config_service, "get_config_value", lambda db, key: 30)
+    with patch.object(db, "commit", side_effect=RuntimeError("rollback")), patch.object(db, "close"):
+        svc.run_cleanup()
+    assert db.get(Attachment, ident) and original.exists() and thumb.exists()
+    assert not db.query(PendingFileDeletion).count()
+    with patch.object(Path, "unlink", side_effect=OSError("busy")), patch.object(db, "close"):
+        svc.run_cleanup()
+    assert db.get(Attachment, ident) is None and original.exists()
+    assert db.query(PendingFileDeletion).count() == 1
+    with patch.object(db, "close"):
+        svc.run_cleanup()
+    assert not original.exists() and thumb.exists()
+    assert not db.query(PendingFileDeletion).count()
+
+
+def test_delete_rejects_noncanonical_paths(tmp_path):
+    import pytest
+    for bad in ("../a", "test/../x", "test//x", "/var/file", ".stage/name"):
+        with pytest.raises(ValueError):
+            photo_cleanup_service._target(tmp_path, bad)

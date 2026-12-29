@@ -246,6 +246,9 @@ const Api = {
     const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
     return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
   },
+  updateCartCount(count) {
+    document.querySelectorAll('[data-cart-count]').forEach(node => { node.textContent = count; });
+  },
   addToCart(asset) {
     const cart = this.getCart();
     const maxItems = this.getSystemConfig('borrow_order_max_items', 20);
@@ -253,13 +256,15 @@ const Api = {
     if (cart.length >= maxItems) return false;
     cart.push({ id: asset.id, asset_code: asset.asset_code, name: asset.name, location_name: asset.location_name || '' });
     localStorage.setItem(this.getUserStorageKey('borrow_cart'), JSON.stringify(cart));
+    this.updateCartCount(cart.length);
     return true;
   },
   removeFromCart(assetId) {
     const cart = this.getCart().filter(i => i.id !== assetId);
     localStorage.setItem(this.getUserStorageKey('borrow_cart'), JSON.stringify(cart));
+    this.updateCartCount(cart.length);
   },
-  clearCart() { localStorage.removeItem(this.getUserStorageKey('borrow_cart')); this.clearBorrowDraft(); },
+  clearCart() { localStorage.removeItem(this.getUserStorageKey('borrow_cart')); this.clearBorrowDraft(); this.updateCartCount(0); },
 
   // Return Orders
   createReturnOrder(data) { return this.post('/return-orders', data); },

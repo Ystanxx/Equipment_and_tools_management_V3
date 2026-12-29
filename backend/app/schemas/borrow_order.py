@@ -70,6 +70,7 @@ class BorrowApprovalTaskOut(BaseModel):
 # ===== Order response =====
 
 class BorrowOrderOut(BaseModel):
+    can_cancel: bool = False
     id: UUID
     equipment_order_id: UUID
     order_no: str
@@ -95,6 +96,7 @@ class BorrowOrderOut(BaseModel):
 
 
 class BorrowOrderBrief(BaseModel):
+    expected_return_date: Optional[str] = None
     id: UUID
     equipment_order_id: UUID
     order_no: str

@@ -1,4 +1,4 @@
-// ===== PC Sidebar helper =====
+// ===== Navigation and overview =====
 // Global unread notification count cache
 let _unreadNotificationCount = 0;
 let _menuBadgeState = {
@@ -7,7 +7,7 @@ let _menuBadgeState = {
   returnApprovals: 0,
   userMgmt: 0,
 };
-const _mobileTopShellScrollOffsets = {};
+
 
 async function refreshUnreadCount() {
   await ensureNavigationState(Api.getUser(), true);
@@ -47,7 +47,7 @@ function updateNavigationBadges() {
   const counts = {dashboard: _menuBadgeState.borrowApprovals == null || _menuBadgeState.returnApprovals == null ? null : _menuBadgeState.borrowApprovals + _menuBadgeState.returnApprovals, 'managed-assets': _menuBadgeState.managedAssets, 'borrow-approvals': _menuBadgeState.borrowApprovals,
     'return-approvals': _menuBadgeState.returnApprovals, 'user-mgmt': _menuBadgeState.userMgmt, notifications: _unreadNotificationCount};
   Object.entries(counts).forEach(([route, count]) => {
-    document.querySelectorAll(`a.sidebar__link[href="#${route}"], a.mobile-top-shell__link[href="#${route}"]`).forEach(link => {
+    document.querySelectorAll(`a[data-nav="${route}"]`).forEach(link => {
       link.querySelectorAll('[data-menu-badge]').forEach(badge => badge.remove());
       if (count == null || count > 0) link.insertAdjacentHTML('beforeend', buildMenuBadge(route, count));
     });
@@ -184,162 +184,82 @@ function getRoleLabel(user) {
   return '普通用户';
 }
 
-function getUserLinks() {
-  return [
-    menuLink('asset-list', '器材借用'),
-    menuLink('borrow-cart', '提交借用单'),
-    menuLink('my-orders', '我的订单'),
-  ];
-}
-
-function renderMobileTopLink(item, active) {
-  const isActive = item.name && active === item.name;
-  const href = item.href || (item.name ? `#${item.name}` : 'javascript:void(0)');
-  const onclick = item.onclick ? ` onclick="${item.onclick}"` : '';
-  const currentAttr = isActive ? ' aria-current="page" data-active="true"' : '';
-  return `<a href="${href}" class="mobile-top-shell__link ${isActive ? 'mobile-top-shell__link--active' : ''}"${currentAttr}${onclick}>${Utils.svgIcon(item.icon)} ${item.label}${item.badge || ''}</a>`;
-}
-
-function renderMobileTopShell(active, bodyContent, links, options = {}) {
-  const { compact = false, menuKey = 'default' } = options;
-  const actionLinks = [
-    notificationMenuLink(),
-    { name: 'profile', label: '个人中心', icon: 'users' },
-    { label: '退出', icon: 'logout', onclick: 'handleLogout()' },
-  ];
-  const admin = menuKey.startsWith('admin');
-  const primary = admin ? [
-    menuLink('dashboard', '待办', {badge: buildMenuBadge('dashboard', _menuBadgeState.borrowApprovals == null || _menuBadgeState.returnApprovals == null ? null : _menuBadgeState.borrowApprovals + _menuBadgeState.returnApprovals)}),
-    menuLink('asset-list', '器材'), menuLink('my-orders', '我的'),
-  ] : [menuLink('asset-list', '器材'), menuLink('borrow-cart', '借用单'), menuLink('my-orders', '我的')];
-  const names = new Set(primary.map(link => link.name));
-  const more = [...links.filter(link => !names.has(link.name)), ...actionLinks];
-  return `
-    <div class="page--mobile">
-      <div class="mobile-top-shell" data-menu-key="${menuKey}">
-        <img src="/logo.svg" alt="Lily Lab 器材借还" class="mobile-top-shell__brand-logo" />
-        <nav class="mobile-primary-nav" aria-label="主要导航">
-          ${primary.map(item => renderMobileTopLink(item, active)).join('')}
-          <details class="mobile-more-menu">
-            <summary class="mobile-top-shell__link">更多</summary>
-            <div class="mobile-more-menu__items">${more.map(item => renderMobileTopLink(item, active)).join('')}</div>
-          </details>
-        </nav>
-      </div>
-      <div class="page" style="padding-top:${compact ? '8px' : '20px'};">${bodyContent}</div>
-    </div>`;
-}
-
-function renderMobileAdminShell(active, bodyContent) {
+function renderWorkspace(active, content, options = {}) {
   const user = Api.getUser();
-  const links = getAdminLinks(user).filter(link => link.type !== 'divider');
-  const menuKey = user && user.role ? `admin-${user.role}` : 'admin';
-  return renderMobileTopShell(active, bodyContent, links, { menuKey });
+  const admin = user && ['SUPER_ADMIN', 'ASSET_ADMIN'].includes(user.role);
+  const links = getSidebarLinks(user).filter(i => i.name);
+  const icon = name => `<span aria-hidden="true" class="ll-icon">${Utils.svgIcon(name)}</span>`;
+  const current = name => name === active ? ' aria-current="page"' : '';
+  const link = (i, withIcon = true) => `<a data-nav="${i.name}" href="#${i.name}"${current(i.name)}>
+    ${withIcon ? icon(i.icon) : ''}${i.label}${i.badge || ''}</a>`;
+  const menu = (label, entries, name, summary = label) => `<details class="ll-menu ll-menu--${name}">
+    <summary aria-label="${label}" class="${entries.some(i => i.name === active) ? 'll-selected' : ''}">${summary}</summary>
+    <div class="ll-popover">${entries.map(i => link(i)).join('')}
+    ${name === 'account' ? `<button type="button" onclick="handleLogout()">${icon('logout')}退出登录</button>` : ''}</div>
+  </details>`;
+  const manage = links.filter(i => ['managed-assets', 'properties', 'locations', 'recent-deleted-assets'].includes(i.name));
+  const approvals = links.filter(i => ['borrow-approvals', 'return-approvals'].includes(i.name));
+  const account = [
+    { name: 'profile', icon: 'users', label: '个人中心' },
+    ...links.filter(i => ['user-mgmt', 'system-configs', 'audit-logs'].includes(i.name)),
+  ];
+  const cart = `<a href="#borrow-cart" class="ll-cart"${current('borrow-cart')}>
+    ${icon('clipboardList')}借用单<span data-cart-count>${Api.getCart().length}</span></a>`;
+  const isCatalog = active === 'asset-list' && content.includes('class="catalog"');
+  const notification = { ...notificationMenuLink(), label: '<span class="sr-only">通知中心</span>',
+    badge: buildMenuBadge('notifications', _unreadNotificationCount) };
+  return `<div class="ll-shell${isCatalog ? ' ll-shell--catalog' : ''}">
+    <header class="ll-header">
+      <div class="ll-bar">
+        <a href="#${admin ? 'dashboard' : 'asset-list'}" class="ll-brand">${icon('box')}Lily Lab</a>
+        <nav class="ll-nav" aria-label="主要导航">
+          ${link(menuLink('asset-list', '器材借用'), false)}
+          ${link(menuLink('my-orders', '我的订单'), false)}
+          ${admin ? menu('设备管理', [menuLink('dashboard', '工作台'), ...manage], 'manage') : ''}
+          ${admin ? menu('审批', approvals, 'approvals') : ''}
+        </nav>
+        <div class="ll-actions">${cart}${link(notification)}
+          ${menu('账户与设置', account, 'account', `<span class="ll-avatar">${Utils.escapeHtml(Array.from(user?.full_name || user?.username || '我')[0])}</span>`)}
+        </div>
+      </div>
+    </header>
+    <main class="ll-content" tabindex="-1">
+      ${options.backHref ? `<a class="ll-back" href="#${Utils.escapeHtml(options.backHref)}">${icon('arrowLeft')}${Utils.escapeHtml(options.backLabel || '返回')}</a>` : ''}
+      ${content}
+    </main>
+    ${isCatalog ? `<div class="ll-dock">${cart}</div>` : ''}
+  </div>`;
 }
 
 function bindMobileTopShell() {
-  const shell = document.querySelector('.mobile-top-shell');
-  const menu = shell?.querySelector('.mobile-top-shell__menu');
-  if (!shell || !menu) return;
-
-  const menuKey = shell.dataset.menuKey || 'default';
-  const restoreOffset = _mobileTopShellScrollOffsets[menuKey] || 0;
-
-  requestAnimationFrame(() => {
-    menu.scrollLeft = restoreOffset;
+  const shell = document.querySelector('.ll-shell');
+  if (!shell) return;
+  const menus = [...shell.querySelectorAll('.ll-menu')];
+  const closeOthers = target => menus.forEach(el => { if (!el.contains(target)) el.open = false; });
+  shell.addEventListener('click', event => {
+    closeOthers(event.target);
+    if (event.target.closest('.ll-popover a')) closeOthers(null);
   });
-
-  menu.onscroll = () => {
-    _mobileTopShellScrollOffsets[menuKey] = menu.scrollLeft;
-  };
+  shell.addEventListener('focusin', event => closeOthers(event.target));
+  shell.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    const opened = menus.find(el => el.open);
+    if (opened) {
+      opened.open = false;
+      opened.querySelector('summary').focus();
+    }
+  });
+  const title = shell.querySelector('h1')?.textContent.trim();
+  document.title = title ? `${title} · Lily Lab` : 'Lily Lab 器材借还';
 }
 
-function renderSidebar(active) {
-  const user = Api.getUser();
-  const links = getSidebarLinks(user);
-  const roleLabel = getRoleLabel(user);
+function renderPcLayout(active, content) { return renderWorkspace(active, content); }
+function renderUserLayout(active, content) { return renderWorkspace(active, content); }
+function renderMobileAdminShell(active, content) { return renderWorkspace(active, content); }
+function renderMobileUserShell(active, content, options) { return renderWorkspace(active, content, options); }
 
-  return `
-    <div class="sidebar">
-      <div class="sidebar__brand">
-        <img src="/logo.svg" alt="Lily Lab 器材借还" class="sidebar__brand-logo" />
-        <div class="sidebar__brand-copy">
-          <span class="sidebar__brand-tag">LAB OPS</span>
-          <span class="sidebar__brand-title">器材控制台</span>
-          <span class="sidebar__brand-subtitle">Equipment Workflow</span>
-        </div>
-      </div>
-      <nav class="sidebar__nav">
-        ${links.map(l => {
-          if (l.type === 'divider') return `<div class="sidebar__divider">${l.label}</div>`;
-          return `<a href="#${l.name}" class="sidebar__link ${active === l.name ? 'sidebar__link--active' : ''}">${Utils.svgIcon(l.icon)} ${l.label}${l.badge || ''}</a>`;
-        }).join('')}
-      </nav>
-      <div class="sidebar__footer">
-        <a href="#notifications" class="sidebar__link ${active === 'notifications' ? 'sidebar__link--active' : ''}">
-          ${Utils.svgIcon('bell')} 通知中心
-        </a>
-        <a href="#profile" class="sidebar__user-info sidebar__user-link">
-          <span class="sidebar__user-name">${Utils.escapeHtml(user?.full_name || '')}</span>
-          <span class="sidebar__user-role">${roleLabel}</span>
-        </a>
-        <a href="javascript:void(0)" class="sidebar__link" onclick="handleLogout()">
-          ${Utils.svgIcon('logout')} 退出登录
-        </a>
-      </div>
-    </div>`;
-}
-
-function renderPcLayout(active, mainContent) {
-  if (window.innerWidth <= 768) {
-    return renderMobileAdminShell(active, mainContent);
-  }
-  return `
-    <div class="layout-pc">
-      ${renderSidebar(active)}
-      <div class="main-content">${mainContent}</div>
-    </div>`;
-}
-
-// Pre-fetch unread count before each page render for sidebar badge
 async function ensureUnreadCount() {
   if (Api.getToken()) await ensureNavigationState();
-}
-
-// ===== User PC Layout (regular users) =====
-function renderUserLayout(active, bodyContent) {
-  const user = Api.getUser();
-  if (window.innerWidth <= 768) {
-    return `
-      <div class="layout-user">
-        <div class="user-body">${bodyContent}</div>
-      </div>`;
-  }
-  return `
-    <div class="layout-pc">
-      ${renderSidebar(active)}
-      <div class="main-content">
-        <div class="user-body">${bodyContent}</div>
-      </div>
-    </div>`;
-}
-
-function renderMobileUserShell(active, bodyContent, options = {}) {
-  const {
-    showBottomNav = false,
-    backHref = '',
-    backLabel = '返回',
-    compact = false,
-  } = options;
-
-  const links = [];
-  if (backHref) {
-    links.push({ href: `#${backHref}`, label: Utils.escapeHtml(backLabel), icon: 'arrowLeft' });
-  }
-  if (showBottomNav) {
-    links.push(...getUserLinks());
-  }
-  return renderMobileTopShell(active, bodyContent, links, { compact, menuKey: 'user' });
 }
 
 function buildRouteHref(name, params = {}) {
@@ -364,7 +284,7 @@ window.renderPcLayout = renderPcLayout;
 window.ensureUnreadCount = ensureUnreadCount;
 window.renderUserLayout = renderUserLayout;
 window.renderMobileUserShell = renderMobileUserShell;
-window.renderMobileTopShell = renderMobileTopShell;
+
 window.bindMobileTopShell = bindMobileTopShell;
 
 // ===== Dashboard Page =====

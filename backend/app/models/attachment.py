@@ -23,3 +23,11 @@ class Attachment(Base):
     mime_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
     uploaded_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+
+
+class PendingFileDeletion(Base):
+    """Durable cleanup work. A job becomes visible only after its attachment is removed."""
+    __tablename__ = "pending_file_deletions"
+
+    relative_path: Mapped[str] = mapped_column(String(512), primary_key=True)
+    queued_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))

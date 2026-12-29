@@ -1,5 +1,6 @@
 """Small, independently testable helpers for the existing systemd/rsync deployment."""
 import argparse
+import ast
 import json
 import os
 from pathlib import Path
@@ -74,6 +75,55 @@ def backup_db(destination):
         raise ReleaseError('数据库备份为空，停止发布。')
 
 
+def migration_head(sources, current):
+    """Inspect the release's linear Alembic chain without importing target code."""
+    parents = {}
+    for body in sources:
+        fields = {}
+        for node in ast.parse(body).body:
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0]
+            if isinstance(target, ast.Name) and target.id in ('revision', 'down_revision'):
+                fields[target.id] = ast.literal_eval(node.value)
+        revision = fields.get('revision')
+        parent = fields.get('down_revision')
+        if (not isinstance(revision, str) or not revision or revision in parents
+                or 'down_revision' not in fields or not isinstance(parent, (str, type(None)))):
+            raise ReleaseError('目标迁移版本缺失、重复或有分支。')
+        parents[revision] = parent
+    heads = set(parents) - set(parents.values())
+    if len(heads) != 1:
+        raise ReleaseError('目标版本必须只有一个迁移终点。')
+    head = cursor = heads.pop()
+    seen = set()
+    while cursor is not None:
+        if cursor in seen or cursor not in parents:
+            raise ReleaseError('目标迁移历史断裂或存在循环。')
+        seen.add(cursor)
+        cursor = parents[cursor]
+    if current not in seen or len(seen) != len(parents):
+        raise ReleaseError('目标迁移历史不包含当前数据库版本。')
+    return head
+
+
+def preflight(source, commit):
+    from sqlalchemy import create_engine, text
+    git = ['git', '-c', f'safe.directory={source}', '-C', str(source)]
+    files = subprocess.check_output([*git, 'ls-tree', '-r', '--name-only', commit,
+                                     'backend/alembic/versions/'], text=True).splitlines()
+    sources = (subprocess.check_output([*git, 'show', f'{commit}:{path}'])
+               for path in files if path.endswith('.py') and not path.endswith('/__init__.py'))
+    try:
+        with create_engine(os.environ['DATABASE_URL']).connect() as db:
+            db.execute(text('SET TRANSACTION READ ONLY'))
+            db.execute(text("SET LOCAL statement_timeout = '4s'"))
+            current = db.execute(text('SELECT version_num FROM alembic_version')).scalar_one()
+    except Exception:
+        raise ReleaseError('无法只读核实线上数据库版本，拒绝发布。') from None
+    print(f'数据库迁移预检通过 {current} -> {migration_head(sources, current)}')
+
+
 def check_ready(stream):
     if json.load(stream) != {'status': 'ready'}:
         raise ReleaseError('readiness 未返回预期的 ready 状态。')
@@ -87,10 +137,15 @@ def main():
     nginx.add_argument('destination', type=Path)
     backup = sub.add_parser('backup-db')
     backup.add_argument('destination', type=Path)
+    check = sub.add_parser('preflight')
+    check.add_argument('source', type=Path)
+    check.add_argument('commit')
     sub.add_parser('ready')
     args = parser.parse_args()
     if args.action == 'nginx-plan':
         args.destination.write_text(plan_nginx(args.source.read_text()), encoding='utf-8')
+    elif args.action == 'preflight':
+        preflight(args.source, args.commit)
     elif args.action == 'backup-db':
         backup_db(args.destination)
     else:

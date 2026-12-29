@@ -43,7 +43,7 @@ const Utils = {
     if (!str) return '';
     const div = document.createElement('div');
     div.textContent = str;
-    return div.innerHTML;
+    return div.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
   },
 
   createUploadPreviewEntry(file) {
@@ -118,6 +118,7 @@ const Utils = {
     if (existing) existing.remove();
     const toast = document.createElement('div');
     toast.className = `toast toast--${type}`;
+    toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
     toast.textContent = message;
     document.body.appendChild(toast);
 

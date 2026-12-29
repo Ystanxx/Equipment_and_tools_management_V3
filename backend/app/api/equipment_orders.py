@@ -104,6 +104,7 @@ def _order_to_out(db: Session, order, user) -> EquipmentOrderOut:
         ],
         borrow_order=EquipmentOrderBorrowStageOut(
             id=borrow_order.id,
+            can_cancel=borrow_service.can_cancel(borrow_order, user),
             can_deliver=bool(borrow_service.pending_delivery_items(borrow_order, user)),
             pending_deliver_count=len(borrow_service.pending_delivery_items(borrow_order, user)),
             handoff_completed_count=sum(bool(i.delivered_at) for i in items),
@@ -145,6 +146,7 @@ def list_orders(
             applicant_name=item.applicant.full_name if item.applicant else None,
             status=equipment_order_service.resolve_equipment_order_status(item),
             item_count=item.item_count,
+            expected_return_date=item.expected_return_date,
             created_at=item.created_at,
             updated_at=item.updated_at,
         )

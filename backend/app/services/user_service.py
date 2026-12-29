@@ -69,13 +69,36 @@ def _ensure_unique_username_email(db: Session, user_id: uuid.UUID, username: str
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="邮箱已存在")
 
 
+def _lock_for_access_change(db: Session, user_id: uuid.UUID) -> User:
+    # Serialize last-super-admin checks, including changes to different users.
+    db.query(User.id).filter(User.role == UserRole.SUPER_ADMIN).order_by(User.id).with_for_update().all()
+    user = db.query(User).filter(User.id == user_id).with_for_update(of=User).populate_existing().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    return user
+
+
+def _check_handover(db: Session, user: User) -> None:
+    from app.models.asset import Asset
+    from app.models.borrow_approval_task import BorrowApprovalTask
+    from app.models.return_approval_task import ReturnApprovalTask
+    from app.utils.enums import ApprovalTaskStatus
+    if db.query(Asset.id).filter(Asset.admin_id == user.id, Asset.is_active.is_(True)).first():
+        raise HTTPException(status_code=409, detail="请先移交该用户管理的在用器材")
+    for task in (BorrowApprovalTask, ReturnApprovalTask):
+        if db.query(task.id).filter(task.approver_id == user.id, task.status == ApprovalTaskStatus.PENDING).first():
+            raise HTTPException(status_code=409, detail="请先处理该用户的待审批任务")
+
+
 def update_user_role(db: Session, user_id: uuid.UUID, new_role: UserRole, operator: User) -> User:
     if user_id == operator.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不能修改自己的角色")
-    user = get_user(db, user_id)
+    user = _lock_for_access_change(db, user_id)
     if user.role == UserRole.SUPER_ADMIN and new_role != UserRole.SUPER_ADMIN:
         if _count_super_admins(db) <= 1 or (user.status == UserStatus.ACTIVE and _count_active_super_admins(db) <= 1):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不能降级最后一个超级管理员")
+    if user.role != new_role and new_role not in (UserRole.ASSET_ADMIN, UserRole.SUPER_ADMIN):
+        _check_handover(db, user)
     user.role = new_role
     audit_service.log(
         db,
@@ -93,7 +116,7 @@ def update_user_role(db: Session, user_id: uuid.UUID, new_role: UserRole, operat
 def update_user_status(db: Session, user_id: uuid.UUID, new_status: UserStatus, operator: User) -> User:
     if user_id == operator.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不能修改自己的状态")
-    user = get_user(db, user_id)
+    user = _lock_for_access_change(db, user_id)
     if (
         user.role == UserRole.SUPER_ADMIN
         and user.status == UserStatus.ACTIVE
@@ -101,6 +124,8 @@ def update_user_status(db: Session, user_id: uuid.UUID, new_status: UserStatus, 
         and _count_active_super_admins(db) <= 1
     ):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不能停用最后一个超级管理员")
+    if user.status == UserStatus.ACTIVE and new_status != UserStatus.ACTIVE:
+        _check_handover(db, user)
     if user.status != new_status:
         user.token_version = User.token_version + 1
     user.status = new_status

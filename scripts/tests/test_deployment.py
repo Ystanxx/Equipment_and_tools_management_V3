@@ -29,6 +29,14 @@ LEGACY = '''server {
 
 
 class HelperTests(unittest.TestCase):
+    def test_linear_release_chain(self):
+        first = "revision = 'first'; down_revision = None"
+        second = "revision: str = 'second'; down_revision = 'first'"
+        self.assertEqual(support.migration_head([second, first], 'first'), 'second')
+        for broken in ([first], [second], [first, second, first], [first, second, "revision='x';down_revision='first'"]):
+            with self.assertRaises(support.ReleaseError):
+                support.migration_head(broken, 'second')
+
     def test_proxy_patch_preserves_certificates_and_is_idempotent(self):
         result = support.plan_nginx(LEGACY)
         self.assertIn('location ^~ /uploads/', result)
@@ -87,6 +95,7 @@ case "$name" in
     case "$1" in
       status) [[ "${SCENARIO:-}" != dirty ]] || echo ' M tracked.py' ;;
       fetch) [[ "${SCENARIO:-}" != fetch ]] ;;
+      merge-base) [[ "${SCENARIO:-}" != stale ]] ;;
       rev-parse)
         if [[ "$*" == *--show-toplevel* ]]; then realpath "$EQUIPMENT_SRC_DIR"; else echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi ;;
     esac ;;
@@ -104,6 +113,7 @@ case "$name" in
   python)
     if [[ "$1" == *deploy_support.py ]]; then
       case "$2" in
+        preflight) [[ "${SCENARIO:-}" != missing-revision ]] ;;
         nginx-plan)
           [[ "${SCENARIO:-}" != nginx-plan ]] || exit 1
           cp "$3" "$4" ;;
@@ -176,7 +186,7 @@ class ScriptTests(unittest.TestCase):
         self.assertNotIn('reset --hard', events)
 
     def test_preflight_failures_do_not_stop_the_live_service(self):
-        for scenario in ('dirty', 'fetch', 'nginx-plan', 'locked'):
+        for scenario in ('dirty', 'fetch', 'nginx-plan', 'locked', 'stale', 'missing-revision'):
             with self.subTest(scenario=scenario):
                 result, events, complete = self.execute(scenario)
                 self.assertNotEqual(result.returncode, 0)

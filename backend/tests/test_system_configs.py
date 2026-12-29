@@ -103,7 +103,16 @@ def test_update_smtp_password_empty_keeps_existing_value(client, auth_headers, d
     assert "first-secret" not in second.text
 
 
+def test_disabled_email_blocks_manual_send(client, auth_headers, monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("SMTP must not run")
+    monkeypatch.setattr(email_service, "send_test_email", unexpected)
+    response = client.post("/api/v1/system-configs/test-email", headers=auth_headers, json={})
+    assert response.status_code == 409
+
+
 def test_test_email_returns_400_when_smtp_incomplete(client, auth_headers, monkeypatch):
+    client.put("/api/v1/system-configs", headers=auth_headers, json={"values": {"enable_email_notifications": True}})
     monkeypatch.setattr(email_service.settings, "SMTP_HOST", "", raising=False)
     monkeypatch.setattr(email_service.settings, "SMTP_USER", "", raising=False)
     monkeypatch.setattr(email_service.settings, "SMTP_PASSWORD", "", raising=False)
@@ -119,6 +128,7 @@ def test_test_email_returns_400_when_smtp_incomplete(client, auth_headers, monke
 
 
 def test_test_email_success_uses_database_smtp_config(client, auth_headers, monkeypatch):
+    client.put("/api/v1/system-configs", headers=auth_headers, json={"values": {"enable_email_notifications": True}})
     update = client.put(
         "/api/v1/system-configs",
         headers=auth_headers,

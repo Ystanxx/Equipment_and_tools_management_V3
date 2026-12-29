@@ -103,3 +103,49 @@ def test_rejecting_split_borrow_order_restores_all_assets(client, db, auth_heade
     second_asset = client.get(f"/api/v1/assets/{second_asset_id}", headers=auth_headers).json()["data"]
     assert first_asset["status"] == "IN_STOCK"
     assert second_asset["status"] == "IN_STOCK"
+
+
+def test_handover_and_approved_cancel(client, db, auth_headers, asset_type_ids):
+    import uuid
+    import pytest
+    from datetime import datetime
+    from fastapi import HTTPException
+    from app.services import asset_service, user_service, borrow_service
+    from app.utils.enums import EquipmentOrderStatus
+
+    manager = _create_admin(db, "keeper", "管理员")
+    operator = db.query(User).filter_by(username="admin_test").one()
+    manager.status = UserStatus.DISABLED
+    db.commit()
+    with pytest.raises(HTTPException, match="已启用"):
+        asset_service._get_valid_asset_admin(db, manager.id)
+    manager.status = UserStatus.ACTIVE
+    db.commit()
+    cat = client.post("/api/v1/asset-categories", headers=auth_headers, json={"name": "相机"}).json()["data"]["id"]
+    loc = client.post("/api/v1/storage-locations", headers=auth_headers, json={
+        "name": "实验室", "code": "LAB01", "building": "A", "room": "301"
+    }).json()["data"]["id"]
+    ids = [_create_asset(client, auth_headers, category_id=cat, location_id=loc, admin_id=str(manager.id),
+                         name=name, asset_type_id=asset_type_ids["固定资产"]) for name in ("相机", "镜头")]
+    with pytest.raises(HTTPException, match="移交"):
+        user_service.update_user_status(db, manager.id, UserStatus.DISABLED, operator)
+    applicant = _create_admin(db, "applicant", "申请人")
+    order = borrow_service.create_borrow_order(db, applicant=applicant, asset_ids=[uuid.UUID(i) for i in ids], purpose="实习")
+    task = order.approval_tasks[0]
+    assert client.post(f"/api/v1/borrow-approval-tasks/{task.id}/approve", headers=auth_headers, json={}).status_code == 200
+    db.expire_all()
+    assert {a["display_status"] for a in asset_service.list_asset_search_index(db) if str(a["id"]) in ids} == {"READY_FOR_PICKUP"}
+    with pytest.raises(HTTPException) as denied:
+        borrow_service.cancel_borrow_order(db, order.id, manager)
+    assert denied.value.status_code == 403
+    order.items[0].delivered_at = datetime.now()
+    db.flush()
+    with pytest.raises(HTTPException, match="交付"):
+        borrow_service.cancel_borrow_order(db, order.id, applicant)
+    db.rollback()
+    cancelled = borrow_service.cancel_borrow_order(db, order.id, operator)
+    assert cancelled.equipment_order.status == EquipmentOrderStatus.CANCELLED
+    assert cancelled.approval_tasks[0].status.value == "APPROVED"
+    assert all(i.asset.status.value == "IN_STOCK" for i in cancelled.items)
+    with pytest.raises(HTTPException):
+        borrow_service.cancel_borrow_order(db, order.id, operator)

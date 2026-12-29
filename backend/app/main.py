@@ -47,7 +47,10 @@ def seed_super_admin():
             )
             .first()
         )
-        if not existing:
+        # Bootstrap only an empty installation, never recreate a renamed account.
+        if not existing and db.query(User.id).first() is None:
+            if len(settings.SUPER_ADMIN_PASSWORD.strip()) < 12:
+                raise RuntimeError("Set an explicit SUPER_ADMIN_PASSWORD of at least 12 characters for initial setup")
             admin = User(
                 username=settings.SUPER_ADMIN_USERNAME,
                 email=settings.SUPER_ADMIN_EMAIL,
@@ -130,13 +133,13 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="器材管理系统 V1",
-    version="1.8.0",
+    version="1.9.0",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[s.strip() for s in settings.ALLOWED_ORIGINS.split(",") if s.strip() not in ("", "*")],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -171,6 +174,20 @@ async def request_diagnostics(request: Request, call_next):
         response = JSONResponse({'detail': '服务暂时不可用，请稍后重试', 'request_id': request_id}, status_code=500)
     elapsed = (time.perf_counter() - started) * 1000
     response.headers['X-Request-ID'] = request_id
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    response.headers['Permissions-Policy'] = 'geolocation=(), microphone=(), camera=(self)'
+    if request.url.scheme == "https":
+        response.headers['Strict-Transport-Security'] = 'max-age=15552000'
+    if request.url.path not in ("/docs", "/docs/oauth2-redirect", "/redoc"):
+        # Existing templates still use event attributes. Disallow inline
+        # script blocks while keeping those handlers working on CSP3 browsers.
+        response.headers['Content-Security-Policy'] = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; script-src-elem 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; "
+            "base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+        )
     response.headers['Server-Timing'] = f'app;dur={elapsed:.1f}'
     route = request.scope.get('route')
     logging.getLogger(__name__).info('request_id=%s method=%s route=%s status=%s duration_ms=%.1f',

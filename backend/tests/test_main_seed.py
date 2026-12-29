@@ -8,9 +8,15 @@ from app.models.user import User
 from app.utils.enums import UserRole, UserStatus
 
 
+@pytest.fixture(autouse=True)
+def explicit_bootstrap(monkeypatch):
+    monkeypatch.setattr("app.main.settings.SUPER_ADMIN_PASSWORD", "test-bootstrap-only")
+
+
 def _build_session(existing=None, commit_side_effect=None, existing_after_rollback=None):
     session = MagicMock()
     query = session.query.return_value
+    query.first.return_value = None
     filtered = query.filter.return_value
     if commit_side_effect is None:
         filtered.first.return_value = existing
@@ -89,3 +95,29 @@ def test_seed_super_admin_rolls_back_and_reraises_other_commit_errors(monkeypatc
 
     session.rollback.assert_called_once()
     session.close.assert_called_once()
+
+
+def test_no_reseed_after_rename(monkeypatch):
+    session = _build_session()
+    session.query.return_value.first.return_value = ("existing-id",)
+    monkeypatch.setattr("app.main.SessionLocal", lambda: session)
+    seed_super_admin()
+    session.add.assert_not_called()
+
+
+def test_no_default_bootstrap_password(monkeypatch):
+    session = _build_session()
+    monkeypatch.setattr("app.main.SessionLocal", lambda: session)
+    monkeypatch.setattr("app.main.settings.SUPER_ADMIN_PASSWORD", "")
+    with pytest.raises(RuntimeError, match="SUPER_ADMIN_PASSWORD"):
+        seed_super_admin()
+    session.add.assert_not_called()
+
+
+def test_headers_and_cors(client):
+    path = "/health/ready"
+    allowed = client.get(path, headers={"Origin": "https://lily-lab.cn"})
+    assert allowed.headers["Access-Control-Allow-Origin"] == "https://lily-lab.cn"
+    assert allowed.headers["X-Content-Type-Options"] == "nosniff"
+    assert "frame-ancestors 'none'" in allowed.headers["Content-Security-Policy"]
+    assert "Access-Control-Allow-Origin" not in client.get(path, headers={"Origin": "https://example.org"}).headers

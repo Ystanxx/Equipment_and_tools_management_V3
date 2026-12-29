@@ -74,6 +74,27 @@ def _run_live_return_e2e() -> None:
     print(f"5. Approved + delivered: status={delivered_status}")
     assert delivered_status == "DELIVERED"
 
+    def submit_payload(items):
+        from io import BytesIO
+        from uuid import uuid4
+        from PIL import Image
+        image = BytesIO()
+        Image.new("RGB", (32, 32), "white").save(image, "PNG")
+        for item in items:
+            staged = httpx.post(f"{base}/attachments/stage", headers=headers,
+                                files={"file": ("sample.png", image.getvalue(), "image/png")},
+                                data={"photo_type": "RETURN_ITEM"})
+            assert staged.status_code == 200
+            item["staged_photo_tokens"] = [staged.json()["data"]["stage_token"]]
+        return {"borrow_order_id": borrow_order_id, "items": items, "submission_id": str(uuid4())}
+
+    def stock_in(order_id):
+        url = f"{base}/return-orders/{order_id}"
+        assert httpx.get(url, headers=headers).json()["data"]["status"] == "APPROVED"
+        response = httpx.post(f"{url}/stock-in", headers=headers, json={})
+        assert response.status_code == 200
+        assert response.json()["data"]["status"] == "COMPLETED"
+
     # 6. 部分归还
     borrow_detail = httpx.get(f"{base}/borrow-orders/{borrow_order_id}", headers=headers).json()["data"]
     items_to_return = [
@@ -91,7 +112,7 @@ def _run_live_return_e2e() -> None:
     ]
     return_response = httpx.post(
         f"{base}/return-orders",
-        json={"borrow_order_id": borrow_order_id, "items": items_to_return, "remark": "partial"},
+        json=submit_payload(items_to_return),
         headers=headers,
     )
     assert return_response.status_code == 200, f"Return submit failed: {return_response.text}"
@@ -113,7 +134,8 @@ def _run_live_return_e2e() -> None:
     return_detail_response = httpx.get(f"{base}/return-orders/{return_order_id}", headers=headers)
     return_status = return_detail_response.json()["data"]["status"]
     print(f"8. Return order status: {return_status}")
-    assert return_status == "COMPLETED"
+    assert return_status == "APPROVED"
+    stock_in(return_order_id)
 
     # 9. 校验借用单状态
     borrow_partial_response = httpx.get(f"{base}/borrow-orders/{borrow_order_id}", headers=headers)
@@ -131,7 +153,7 @@ def _run_live_return_e2e() -> None:
     ]
     second_return_response = httpx.post(
         f"{base}/return-orders",
-        json={"borrow_order_id": borrow_order_id, "items": last_item_payload},
+        json=submit_payload(last_item_payload),
         headers=headers,
     )
     assert second_return_response.status_code == 200, f"Return2 submit failed: {second_return_response.text}"
@@ -146,6 +168,7 @@ def _run_live_return_e2e() -> None:
         headers=headers,
     )
     assert second_approve_response.status_code == 200
+    stock_in(second_return["id"])
 
     # 12. 借用单应完成
     borrow_final_response = httpx.get(f"{base}/borrow-orders/{borrow_order_id}", headers=headers)

@@ -27,6 +27,7 @@ class EquipmentOrderApprovalTaskOut(BaseModel):
 
 
 class EquipmentOrderBorrowStageOut(BaseModel):
+    can_cancel: bool = False
     can_deliver: bool = False
     pending_deliver_count: int = 0
     handoff_completed_count: int = 0
@@ -69,6 +70,7 @@ class EquipmentOrderReturnBatchOut(BaseModel):
 
 
 class EquipmentOrderBrief(BaseModel):
+    expected_return_date: Optional[str] = None
     id: UUID
     order_no: str
     applicant_id: UUID

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from types import SimpleNamespace
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,7 +17,7 @@ from app.models.storage_location import StorageLocation
 from app.models.user import User
 from app.schemas.asset import AssetCreate, AssetUpdate
 from app.services.asset_number_service import generate_asset_code
-from app.utils.enums import UserRole, AssetStatus, PhotoType, BorrowOrderStatus
+from app.utils.enums import UserRole, UserStatus, AssetStatus, PhotoType, BorrowOrderStatus
 from app.services import audit_service
 
 from app.utils.asset_search import _to_pinyin_full, _to_pinyin_initials
@@ -212,6 +213,9 @@ def list_asset_search_index(db: Session) -> list[dict]:
     )
     rows = db.execute(stmt).all()
 
+    pending = {row.id: SimpleNamespace(id=row.id, status=row.status)
+               for row in rows if row.status == AssetStatus.PENDING_BORROW_APPROVAL}
+    _attach_display_statuses(db, list(pending.values()))
     results: list[dict] = []
     for row in rows:
         name = row.name or ""
@@ -224,7 +228,7 @@ def list_asset_search_index(db: Session) -> list[dict]:
             "location_id": row.location_id,
             "location_name": row.location_name,
             "status": row.status,
-            "display_status": row.status.value if row.status else None,
+            "display_status": pending[row.id].display_status if row.id in pending else row.status.value,
             "pinyin_full": row.pinyin_full,
             "pinyin_initials": row.pinyin_initials,
         })
@@ -250,9 +254,11 @@ def can_user_edit_asset(asset: Asset, current_user: User) -> bool:
 
 
 def _get_valid_asset_admin(db: Session, admin_id: uuid.UUID) -> User:
-    admin = db.query(User).filter(User.id == admin_id).first()
+    admin = db.query(User).filter(User.id == admin_id).with_for_update(of=User).populate_existing().first()
     if not admin:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="指定管理员不存在")
+    if admin.status != UserStatus.ACTIVE:
+        raise HTTPException(status_code=400, detail="请选择已启用的设备管理员")
     if admin.role not in (UserRole.ASSET_ADMIN, UserRole.SUPER_ADMIN):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="指定用户不是管理员角色")
     return admin
@@ -264,7 +270,7 @@ def create_asset(db: Session, data: AssetCreate, current_user: User) -> Asset:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="超管创建设备必须指定管理员")
         admin_id = _get_valid_asset_admin(db, data.admin_id).id
     elif current_user.role == UserRole.ASSET_ADMIN:
-        admin_id = current_user.id
+        admin_id = _get_valid_asset_admin(db, current_user.id).id
     else:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="普通用户无法创建设备")
 
@@ -331,6 +337,10 @@ def update_asset(db: Session, asset_id: uuid.UUID, data: AssetUpdate, current_us
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="只有超管可以修改设备管理员")
         asset.admin_id = _get_valid_asset_admin(db, data.admin_id).id
 
+    if data.is_active is True and not asset.is_active:
+        _get_valid_asset_admin(db, asset.admin_id)
+    if data.is_active is False and asset.status in workflow_statuses:
+        raise HTTPException(status_code=409, detail="借还流程中的器材不能停用")
     if data.asset_type_id is not None:
         asset_type = (
             db.query(AssetTypeOption)
@@ -442,6 +452,7 @@ def restore_asset(db: Session, asset_id: uuid.UUID, operator: User) -> Asset:
     ):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="设备当前状态异常，无法恢复")
 
+    _get_valid_asset_admin(db, asset.admin_id)
     asset.is_active = True
     audit_service.log(
         db,
